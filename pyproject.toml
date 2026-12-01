@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "edookit-client"
+version = "0.1.0"
+description = "Deterministic Python client for the Edookit parent portal"
+requires-python = ">=3.12"
+dependencies = [
+    "pyedookit>=0.9.0",
+    "python-dotenv>=1.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+edookit-client = "edookit_client.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/edookit_client"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

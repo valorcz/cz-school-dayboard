@@ -1,0 +1,17 @@
+services:
+  edookit:
+    build: .
+    container_name: edookit-client
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Prague}
+      EDOOKIT_DATA_DIR: /data
+      EDOOKIT_SESSION_FILE: /data/session.json
+      EDOOKIT_SYNC_INTERVAL_MINUTES: ${EDOOKIT_SYNC_INTERVAL_MINUTES:-60}
+      EDOOKIT_WEATHER_INTERVAL_MINUTES: ${EDOOKIT_WEATHER_INTERVAL_MINUTES:-30}
+    ports:
+      - "${EDOOKIT_PORT:-8000}:8000"
+    volumes:
+      - ./data:/data

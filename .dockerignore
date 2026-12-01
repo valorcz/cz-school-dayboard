@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.*
+!.env.sample
+.local
+data
+web/node_modules
+web/dist
+.pytest_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+tests
+dist
+build
