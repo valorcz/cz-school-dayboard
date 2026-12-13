@@ -4,6 +4,7 @@ import type { DashboardData } from "./types";
 
 const THEME_KEY = "edookit_theme";
 const POLL_MS = 5 * 60 * 1000;
+const VISIBILITY_COOLDOWN_MS = 60 * 1000;
 
 export type ThemeChoice = "light" | "dark" | null;
 
@@ -17,12 +18,14 @@ class DashboardStore {
   theme = $state<ThemeChoice>(null);
   activeTab = $state<TabId>("now");
   phaseOverride = $state<DayPhase | "auto">("auto");
+  private _inFlight = false;
 
   todayIso = $derived(toIsoDate(this.now));
   schoolLabel = $derived(this.data?.school_name || this.data?.school || "Škola");
   cityName = $derived(
     this.data?.weather?.city ?? this.data?.weather?.open_meteo?.city ?? "",
   );
+  familyCalendarName = $derived(this.data?.family_calendar?.name || "Rodinný kalendář");
   effectivePhase = $derived<DayPhase>(
     this.phaseOverride === "auto" ? getAutoDayPhase(this.now.getHours()) : this.phaseOverride,
   );
@@ -77,7 +80,8 @@ class DashboardStore {
   }
 
   async refresh(): Promise<void> {
-    if (this.refreshing) return;
+    if (this._inFlight) return;
+    this._inFlight = true;
     this.refreshing = true;
     try {
       const res = await fetch(`./data.json?t=${Date.now()}`, { cache: "no-store" });
@@ -94,6 +98,7 @@ class DashboardStore {
     } finally {
       this.loading = false;
       this.refreshing = false;
+      this._inFlight = false;
     }
   }
 
@@ -112,7 +117,10 @@ class DashboardStore {
     const onVisibility = () => {
       this.now = new Date();
       if (document.visibilityState === "visible") {
-        void this.refresh();
+        const lastMs = this.lastLoadedAt?.getTime() ?? 0;
+        if (Date.now() - lastMs >= VISIBILITY_COOLDOWN_MS) {
+          void this.refresh();
+        }
       }
     };
 

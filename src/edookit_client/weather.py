@@ -19,6 +19,7 @@ from .config import Config
 
 _OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 _KEY_HOURS = frozenset({7, 10, 13, 16, 19, 22})
+_SNOW_WMO_CODES = frozenset({71, 73, 75, 77, 85, 86})
 _WS_RE = re.compile(r"\s+")
 
 
@@ -112,6 +113,48 @@ def normalize_open_meteo(raw: dict[str, Any], *, city: str) -> dict[str, Any]:
         "is_day": cur_is_day,
     }
 
+    hourly_raw = raw.get("hourly") or {}
+    hourly_times = hourly_raw.get("time") or []
+    hourly_by_date: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    precip_hours_by_date: dict[str, set[int]] = defaultdict(set)
+    snow_hours_by_date: dict[str, set[int]] = defaultdict(set)
+
+    for idx, ts in enumerate(hourly_times):
+        if not isinstance(ts, str) or "T" not in ts:
+            continue
+        dt = datetime.fromisoformat(ts)
+        day_iso = dt.date().isoformat()
+        code = _at(hourly_raw.get("weather_code"), idx)
+        precip_prob = _at(hourly_raw.get("precipitation_probability"), idx)
+        precip_mm = _at(hourly_raw.get("precipitation"), idx)
+
+        if 7 <= dt.hour <= 20:
+            has_mm = isinstance(precip_mm, (int, float)) and precip_mm >= 0.1
+            has_prob = isinstance(precip_prob, (int, float)) and precip_prob >= 45
+            if has_mm or has_prob:
+                precip_hours_by_date[day_iso].add(dt.hour)
+                if code in _SNOW_WMO_CODES:
+                    snow_hours_by_date[day_iso].add(dt.hour)
+
+        if dt.hour not in _KEY_HOURS:
+            continue
+        is_day_slot = 7 <= dt.hour <= 17
+        label, icon = wmo_info(code, is_day=is_day_slot)
+        hourly_by_date[day_iso].append(
+            {
+                "hour": dt.hour,
+                "time": ts,
+                "temp": _at(hourly_raw.get("temperature_2m"), idx),
+                "feels_like": _at(hourly_raw.get("apparent_temperature"), idx),
+                "precip_prob": precip_prob,
+                "precip_mm": precip_mm,
+                "weather_code": code,
+                "label": label,
+                "icon": icon,
+                "wind_kmh": _at(hourly_raw.get("wind_speed_10m"), idx),
+            }
+        )
+
     daily_raw = raw.get("daily") or {}
     daily_dates = daily_raw.get("time") or []
     daily: list[dict[str, Any]] = []
@@ -131,35 +174,11 @@ def normalize_open_meteo(raw: dict[str, Any], *, city: str) -> dict[str, Any]:
                 "precip_mm": _at(daily_raw.get("precipitation_sum"), idx),
                 "precip_prob": _at(daily_raw.get("precipitation_probability_max"), idx),
                 "wind_max_kmh": _at(daily_raw.get("wind_speed_10m_max"), idx),
+                "uv_index_max": _at(daily_raw.get("uv_index_max"), idx),
+                "precip_hours": sorted(precip_hours_by_date.get(day_str, set())),
+                "snow_hours": sorted(snow_hours_by_date.get(day_str, set())),
                 "sunrise": _at(daily_raw.get("sunrise"), idx),
                 "sunset": _at(daily_raw.get("sunset"), idx),
-            }
-        )
-
-    hourly_raw = raw.get("hourly") or {}
-    hourly_times = hourly_raw.get("time") or []
-    hourly_by_date: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for idx, ts in enumerate(hourly_times):
-        if not isinstance(ts, str) or "T" not in ts:
-            continue
-        dt = datetime.fromisoformat(ts)
-        if dt.hour not in _KEY_HOURS:
-            continue
-        code = _at(hourly_raw.get("weather_code"), idx)
-        is_day_slot = 7 <= dt.hour <= 17
-        label, icon = wmo_info(code, is_day=is_day_slot)
-        hourly_by_date[dt.date().isoformat()].append(
-            {
-                "hour": dt.hour,
-                "time": ts,
-                "temp": _at(hourly_raw.get("temperature_2m"), idx),
-                "feels_like": _at(hourly_raw.get("apparent_temperature"), idx),
-                "precip_prob": _at(hourly_raw.get("precipitation_probability"), idx),
-                "precip_mm": _at(hourly_raw.get("precipitation"), idx),
-                "weather_code": code,
-                "label": label,
-                "icon": icon,
-                "wind_kmh": _at(hourly_raw.get("wind_speed_10m"), idx),
             }
         )
 
@@ -266,7 +285,7 @@ async def fetch_weather(config: Config) -> dict[str, Any]:
         "forecast_days": "10",
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day",
         "hourly": "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m",
-        "daily": "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset",
     }
     alojz_url = f"https://alojz.cz/{config.alojz_slug}"
     headers = {"User-Agent": "edookit-client/0.1 (+https://github.com)"}

@@ -337,6 +337,11 @@ h3,
   color: var(--event-text);
   border: 1px solid var(--event-border);
 }
+.badge-family {
+  background: var(--honey-soft);
+  color: var(--honey);
+  border: 1px solid color-mix(in oklab, var(--honey) 38%, var(--border));
+}
 
 .item-list {
   display: grid;

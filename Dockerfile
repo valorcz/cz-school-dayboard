@@ -1,5 +1,5 @@
 # Stage 1: Build the Svelte static dashboard
-FROM oven/bun:1-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM oven/bun:1-alpine AS web-builder
 WORKDIR /web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -8,7 +8,7 @@ RUN bun run build -- --outDir /web-dist
 
 # Stage 2: Install Python package and locked dependencies with uv
 FROM python:3.12-slim AS python-builder
-COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy

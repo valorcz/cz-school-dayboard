@@ -1,8 +1,10 @@
 <script lang="ts">
   import { formatDayShort } from "../lib/dates";
+  import { deriveKidOutfit } from "../lib/outfit";
   import { dashboard } from "../lib/store.svelte";
   import { HOUR_SLOT_LABELS, derivePackingHints, formatTemp } from "../lib/weather";
   import Icon from "./Icon.svelte";
+  import KidOutfitPanel from "./KidOutfitPanel.svelte";
 
   const om = $derived(dashboard.data?.weather?.open_meteo);
   const city = $derived(dashboard.cityName);
@@ -21,6 +23,7 @@
     dailyList.find((d) => d.date === targetDateIso) ?? dailyList[0] ?? null,
   );
   const hints = $derived(derivePackingHints(daySummary));
+  const dayOutfit = $derived(deriveKidOutfit(daySummary, dayHours));
 </script>
 
 <section id="pocasi" class="section-card" aria-labelledby="weather-heading">
@@ -72,7 +75,12 @@
       {/each}
     </div>
 
-    {#if hints.length > 0}
+    {#if dayOutfit}
+      <div class="wt-outfit-wrap">
+        <p class="wt-local-summary">{dayOutfit.localSummary}</p>
+        <KidOutfitPanel plan={dayOutfit} dayKey={targetDateIso} />
+      </div>
+    {:else if hints.length > 0}
       <div class="hint-list" aria-label="Doporučení na cestu do školy">
         {#each hints as hint}
           <span class="hint-pill tone-{hint.tone}">
@@ -143,6 +151,22 @@
     display: inline-flex;
     align-items: center;
     gap: 0.2rem;
+  }
+
+  .wt-outfit-wrap {
+    margin-block-start: 0.9rem;
+    display: grid;
+    gap: 0.55rem;
+  }
+
+  .wt-local-summary {
+    margin: 0;
+    padding: 0.52rem 0.75rem;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--text);
+    font-size: 0.86rem;
+    font-weight: 600;
   }
 
   .hint-list {

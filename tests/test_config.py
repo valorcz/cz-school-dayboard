@@ -91,6 +91,9 @@ def test_load_config_archive_and_sync_window_overrides(
         "EDOOKIT_SYNC_FUTURE_WEEKS",
         "EDOOKIT_WEATHER_CITY",
         "EDOOKIT_ALOJZ_SLUG",
+        "GOOGLE_ICAL",
+        "EDOOKIT_FAMILY_ICAL_URL",
+        "EDOOKIT_FAMILY_CALENDAR_NAME",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -102,6 +105,8 @@ def test_load_config_archive_and_sync_window_overrides(
         'EDOOKIT_PASSWORD="secret-value"\n'
         'EDOOKIT_WEATHER_CITY="Plzeň"\n'
         'EDOOKIT_ALOJZ_SLUG="plzen"\n'
+        'GOOGLE_ICAL="https://calendar.google.com/calendar/ical/example/private-token/basic.ics"\n'
+        'EDOOKIT_FAMILY_CALENDAR_NAME="Naše rodina"\n'
         "EDOOKIT_TIMETABLE_RETENTION_DAYS=0\n"
         "EDOOKIT_SYNC_PAST_WEEKS=3\n"
         "EDOOKIT_SYNC_FUTURE_WEEKS=-2\n",
@@ -112,6 +117,8 @@ def test_load_config_archive_and_sync_window_overrides(
     assert cfg.school_name == "Základní škola Ukázková"
     assert cfg.weather_city == "Plzeň"
     assert cfg.alojz_slug == "plzen"
+    assert cfg.family_ical_url == "https://calendar.google.com/calendar/ical/example/private-token/basic.ics"
+    assert cfg.family_calendar_name == "Naše rodina"
     assert cfg.timetable_retention_days == 0
     assert cfg.sync_past_weeks == 3
     assert cfg.sync_future_weeks == 0

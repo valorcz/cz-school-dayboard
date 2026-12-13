@@ -2,7 +2,7 @@
 
 A local parent dashboard, calendar exporter, and long-term archive for the [Edookit](https://www.edookit.com/) school portal.
 
-It syncs your child's timetable (including teacher lesson notes), school events, homework, exams, messages, payments, and grades, combines them with local weather forecasts, and serves a responsive web dashboard alongside Markdown reports and an `.ics` calendar feed.
+It syncs your child's timetable (including teacher lesson notes), school events, homework, exams, messages, payments, and grades, combines them with local weather forecasts and an optional family Google Calendar iCal feed, and serves a responsive web dashboard alongside Markdown reports and an `.ics` calendar feed.
 
 ## Features
 
@@ -68,6 +68,8 @@ All settings are loaded from `.env` or container environment variables (see `.en
 | `EDOOKIT_WEATHER_CITY` | City name shown in the weather panel |
 | `EDOOKIT_WEATHER_LAT` / `EDOOKIT_WEATHER_LON` | Coordinates for Open-Meteo forecasts |
 | `EDOOKIT_ALOJZ_SLUG` | Location slug for Alojz.cz (`praha`, `brno`, etc.) |
+| `GOOGLE_ICAL` | Optional private Google Calendar `.ics` feed URL for family events |
+| `EDOOKIT_FAMILY_CALENDAR_NAME` | Display label for the family calendar (defaults to calendar title) |
 | `EDOOKIT_TIMETABLE_RETENTION_DAYS` | Days of timetable history to keep (`0` = unlimited) |
 | `EDOOKIT_SYNC_PAST_WEEKS` / `EDOOKIT_SYNC_FUTURE_WEEKS` | Past/future timetable weeks fetched on each regular sync |
 | `EDOOKIT_SYNC_INTERVAL_MINUTES` | Portal sync cadence for `serve` (`60` = hourly, `0` = disabled) |
@@ -81,6 +83,7 @@ All settings are loaded from `.env` or container environment variables (see `.en
 - `edookit-client search "<query>"` — Search archived lessons/notes, messages, and events offline (`--type`, `--from`, `--to`, `--subject`).
 - `edookit-client serve` — Run the async web server and periodic background sync scheduler.
 - `edookit-client weather` — Refresh weather forecasts and update dashboard data.
+- `edookit-client calendar` — Refresh the configured family Google iCal feed and update dashboard data.
 - `edookit-client summary` / `edookit-client web` — Regenerate Markdown, `.ics`, and JSON outputs from the latest local snapshot.
 
 ## Credits
@@ -91,4 +94,5 @@ This project relies heavily on the following open-source libraries and services:
 - **[Open-Meteo](https://open-meteo.com/)** — Free weather forecast API for hourly and daily temperature, precipitation, wind, and sunrise/sunset data.
 - **[Alojz.cz](https://alojz.cz/)** — Czech plain-language daily weather advice.
 - **[aiohttp](https://docs.aiohttp.org/)**, **[BeautifulSoup](https://www.crummy.com/software/BeautifulSoup/)**, and **[lxml](https://lxml.de/)** — Async HTTP server/client and HTML parsing.
+- **[icalendar](https://icalendar.readthedocs.io/)** and **[recurring-ical-events](https://github.com/niccokunzmann/recurring-ical-events)** — RFC 5545 iCalendar parsing and recurrence expansion for family `.ics` feeds.
 - **[Svelte](https://svelte.dev/)**, **[Vite](https://vite.dev/)**, **[uv](https://docs.astral.sh/uv/)**, and **[Bun](https://bun.sh/)** — Frontend UI framework, bundler, and Python/JS tooling.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import ArchivePanel from "./components/ArchivePanel.svelte";
   import EventsPanel from "./components/EventsPanel.svelte";
   import GradesPanel from "./components/GradesPanel.svelte";
@@ -21,10 +21,7 @@
   let pastEventsOpen = $state(false);
   let selectedTimetableWeek = $state<string | null>(null);
 
-  $effect(() => {
-    const stop = dashboard.start();
-    return stop;
-  });
+  onMount(() => dashboard.start());
 
   $effect(() => {
     if (dashboard.data) {
@@ -50,10 +47,13 @@
 
   async function jumpToEvent(eventId: string): Promise<void> {
     dashboard.activeTab = "tasks";
-    const isPast = (dashboard.data?.events ?? []).some(
+    const isPastSchool = (dashboard.data?.events ?? []).some(
       (ev) => ev.id === eventId && (ev.end || ev.start).slice(0, 10) < dashboard.todayIso,
     );
-    if (isPast) {
+    const isPastFamily = (dashboard.data?.family_calendar?.events ?? []).some(
+      (ev) => ev.id === eventId && (ev.end || ev.start).slice(0, 10) < dashboard.todayIso,
+    );
+    if (isPastSchool || isPastFamily) {
       pastEventsOpen = true;
     }
     targetedEventId = eventId;
@@ -72,7 +72,7 @@
     document.getElementById("rozvrh")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  $effect(() => {
+  onMount(() => {
     const handleHash = () => {
       const hash = window.location.hash;
       if (hash.startsWith("#msg-")) {

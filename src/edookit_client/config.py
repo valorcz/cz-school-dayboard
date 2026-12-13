@@ -31,6 +31,8 @@ class Config:
     sync_past_weeks: int = 1
     sync_future_weeks: int = 1
     school_name: str = ""
+    family_ical_url: str = ""
+    family_calendar_name: str = ""
 
 
 def parse_school_slug(url_or_slug: str) -> str:
@@ -89,6 +91,10 @@ def load_config(env_path: Path | None = None) -> Config:
     sync_past_weeks = max(0, int(os.getenv("EDOOKIT_SYNC_PAST_WEEKS") or "1"))
     sync_future_weeks = max(0, int(os.getenv("EDOOKIT_SYNC_FUTURE_WEEKS") or "1"))
     school_name = (os.getenv("EDOOKIT_SCHOOL_NAME") or "").strip() or school
+    family_ical_url = (
+        os.getenv("GOOGLE_ICAL") or os.getenv("EDOOKIT_FAMILY_ICAL_URL") or ""
+    ).strip()
+    family_calendar_name = (os.getenv("EDOOKIT_FAMILY_CALENDAR_NAME") or "").strip()
 
     return Config(
         school=school,
@@ -105,4 +111,6 @@ def load_config(env_path: Path | None = None) -> Config:
         sync_past_weeks=sync_past_weeks,
         sync_future_weeks=sync_future_weeks,
         school_name=school_name,
+        family_ical_url=family_ical_url,
+        family_calendar_name=family_calendar_name,
     )

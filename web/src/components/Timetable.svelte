@@ -1,20 +1,26 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
-    WEEKDAYS_CS,
+    collectWeekMondays,
+    eventTouchesRange,
+    type CalendarInspectItem,
+    type CalendarViewMode,
+    type UnifiedCalendarEvent,
+  } from "../lib/calendar";
+  import {
+    MONTHS_NOM_CS,
     addDaysIso,
-    csWeekdayIndex,
-    eventOverlapsPeriod,
-    eventTimeLabel,
-    eventTouchesDay,
     formatDayShort,
-    formatTimeOnly,
     parseIsoDateOnly,
   } from "../lib/dates";
   import { mondayOfIso } from "../lib/search";
   import { dashboard } from "../lib/store.svelte";
-  import type { Lesson, SchoolEvent, WeatherDaily } from "../lib/types";
-  import { formatTemp } from "../lib/weather";
+  import type { Lesson, WeatherDaily } from "../lib/types";
+  import CalendarDetailDialog from "./CalendarDetailDialog.svelte";
   import Icon from "./Icon.svelte";
+  import MonthPlanner from "./MonthPlanner.svelte";
+  import WeekDayCards from "./WeekDayCards.svelte";
+  import WeekTimeGrid from "./WeekTimeGrid.svelte";
 
   interface Props {
     selectedWeekMonday?: string | null;
@@ -30,8 +36,54 @@
     onOpenArchive,
   }: Props = $props();
 
+  const VIEW_STORAGE_KEY = "edookit_cal_view";
+
+  function loadInitialViewMode(): CalendarViewMode {
+    try {
+      const raw = localStorage.getItem(VIEW_STORAGE_KEY);
+      if (raw === "week" || raw === "cards" || raw === "month") return raw;
+    } catch {
+      // ignore storage access issues
+    }
+    return "week";
+  }
+
+  let viewMode = $state<CalendarViewMode>(loadInitialViewMode());
+  let showSchool = $state(true);
+  let showFamily = $state(true);
+  let showWeekends = $state(false);
+  let inspectedItem = $state<CalendarInspectItem | null>(null);
+  let stageEl = $state<HTMLDivElement | undefined>(undefined);
+  let isCompactContainer = $state(false);
+
   const data = $derived(dashboard.data);
   const todayIso = $derived(dashboard.todayIso);
+
+  const initialToday = parseIsoDateOnly(untrack(() => dashboard.todayIso));
+  let activeMonth = $state<{ year: number; monthIndex: number }>({
+    year: initialToday.getFullYear(),
+    monthIndex: initialToday.getMonth(),
+  });
+
+  function setViewMode(next: CalendarViewMode): void {
+    viewMode = next;
+    try {
+      localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage access issues
+    }
+  }
+
+  $effect(() => {
+    const el = stageEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? el.clientWidth;
+      isCompactContainer = width > 0 && width < 720;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   const allLessons = $derived(
     data?.timetable_history?.lessons?.length
@@ -43,11 +95,32 @@
       ? data.timetable_history.periods
       : (data?.timetable.periods ?? []),
   );
+  const schoolEvents = $derived(data?.events ?? []);
+  const familyEvents = $derived(data?.family_calendar?.events ?? []);
+  const hasFamily = $derived(familyEvents.length > 0);
 
   const currentWeekMonday = $derived.by(() => {
     const live = data?.timetable.lessons ?? [];
     const firstWithStart = live.find((l) => Boolean(l.start));
     return firstWithStart ? mondayOfIso(firstWithStart.start.slice(0, 10)) : mondayOfIso(todayIso);
+  });
+
+  const activeWeekMonday = $derived(selectedWeekMonday || currentWeekMonday);
+
+  // Sync month & view when an external jump sets selectedWeekMonday (e.g. from ArchivePanel).
+  let prevBoundWeek: string | null = selectedWeekMonday;
+  $effect(() => {
+    const bound = selectedWeekMonday;
+    if (bound !== prevBoundWeek) {
+      prevBoundWeek = bound;
+      if (bound) {
+        const dt = parseIsoDateOnly(bound);
+        activeMonth = { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+        if (untrack(() => viewMode) === "month") {
+          setViewMode("week");
+        }
+      }
+    }
   });
 
   const lessonsByWeek = $derived.by(() => {
@@ -62,111 +135,70 @@
     return map;
   });
 
-  const availableWeeks = $derived.by(() => {
-    const mondays = new Set<string>(lessonsByWeek.keys());
-    mondays.add(currentWeekMonday);
-    return [...mondays]
-      .sort((a, b) => b.localeCompare(a))
-      .map((monday) => {
-        const weekLessons = lessonsByWeek.get(monday) ?? [];
-        const notedCount = weekLessons.filter((l) => Boolean(l.note && l.note.trim())).length;
-        return {
-          monday,
-          friday: addDaysIso(monday, 4),
-          lessonCount: weekLessons.length,
-          notedCount,
-        };
-      });
-  });
-
-  const activeWeekMonday = $derived.by(() => {
-    if (selectedWeekMonday && availableWeeks.some((w) => w.monday === selectedWeekMonday)) {
-      return selectedWeekMonday;
-    }
-    return currentWeekMonday;
-  });
-
-  const activeWeekIndex = $derived(
-    availableWeeks.findIndex((w) => w.monday === activeWeekMonday),
-  );
-  const activeWeekMeta = $derived(availableWeeks[activeWeekIndex] ?? null);
-  const lessons = $derived(lessonsByWeek.get(activeWeekMonday) ?? []);
-
-  const weekDays = $derived.by(() =>
-    Array.from({ length: 5 }, (_, idx) => addDaysIso(activeWeekMonday, idx)),
-  );
-
-  function selectOlderWeek(): void {
-    if (activeWeekIndex >= 0 && activeWeekIndex + 1 < availableWeeks.length) {
-      selectedWeekMonday = availableWeeks[activeWeekIndex + 1].monday;
-    }
-  }
-
-  function selectNewerWeek(): void {
-    if (activeWeekIndex > 0) {
-      selectedWeekMonday = availableWeeks[activeWeekIndex - 1].monday;
-    }
-  }
-
-  const weekEventsByDay = $derived.by(() => {
-    const map = new Map<string, SchoolEvent[]>();
-    const allEvents = data?.events ?? [];
-    for (const dayIso of weekDays) {
-      map.set(
-        dayIso,
-        allEvents
-          .filter((ev) => eventTouchesDay(ev, dayIso))
-          .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id)),
-      );
-    }
-    return map;
-  });
-
-  const hasAnyWeekEvents = $derived([...weekEventsByDay.values()].some((arr) => arr.length > 0));
-
-  const lessonGrid = $derived.by(() => {
-    const map = new Map<string, Lesson[]>();
-    for (const l of lessons) {
-      if (!l.start) continue;
-      const key = `${l.start.slice(0, 10)}|${formatTimeOnly(l.start)}`;
-      const list = map.get(key) ?? [];
-      list.push(l);
-      map.set(key, list);
-    }
-    return map;
-  });
-
-  const visibleSlots = $derived.by(() => {
-    const slots: Array<{ num: string; start: string; end: string }> = periods.map((p) => ({
-      num: String(p.number),
-      start: formatTimeOnly(p.start),
-      end: formatTimeOnly(p.end),
-    }));
-    const known = new Set(slots.map((s) => s.start));
-    const extras = new Map<string, string>();
-    for (const l of lessons) {
-      const s = formatTimeOnly(l.start);
-      if (s !== "-" && !known.has(s)) {
-        extras.set(s, formatTimeOnly(l.end));
+  const allUnifiedEvents = $derived.by<UnifiedCalendarEvent[]>(() => {
+    const list: UnifiedCalendarEvent[] = [];
+    if (showSchool) {
+      for (const event of schoolEvents) {
+        list.push({ kind: "school", event });
       }
     }
-    for (const [s, e] of extras.entries()) {
-      slots.push({ num: "•", start: s, end: e });
+    if (showFamily) {
+      for (const event of familyEvents) {
+        list.push({ kind: "family", event });
+      }
     }
-    slots.sort((a, b) => a.start.localeCompare(b.start));
-
-    let lastUsed = slots.length - 1;
-    while (lastUsed >= 0) {
-      const slot = slots[lastUsed];
-      const hasLesson = weekDays.some((d) => (lessonGrid.get(`${d}|${slot.start}`)?.length ?? 0) > 0);
-      const hasEvent = weekDays.some((d) =>
-        (weekEventsByDay.get(d) ?? []).some((ev) => eventOverlapsPeriod(ev, d, slot.start, slot.end)),
-      );
-      if (hasLesson || hasEvent) break;
-      lastUsed -= 1;
-    }
-    return slots.slice(0, Math.max(1, lastUsed + 1));
+    return list;
   });
+
+  const availableWeeks = $derived.by(() => {
+    const mondays = collectWeekMondays(allLessons, schoolEvents, familyEvents, [
+      currentWeekMonday,
+      mondayOfIso(todayIso),
+      activeWeekMonday,
+    ]);
+    return mondays.map((monday) => {
+      const sunday = addDaysIso(monday, 6);
+      const friday = addDaysIso(monday, 4);
+      const weekLessons = lessonsByWeek.get(monday) ?? [];
+      const notedCount = weekLessons.filter((l) => Boolean(l.note && l.note.trim())).length;
+      const eventCount =
+        schoolEvents.filter((ev) => eventTouchesRange(ev, monday, sunday)).length +
+        familyEvents.filter((ev) => eventTouchesRange(ev, monday, sunday)).length;
+      return {
+        monday,
+        friday,
+        sunday,
+        lessonCount: weekLessons.length,
+        notedCount,
+        eventCount,
+      };
+    });
+  });
+
+  const activeWeekMeta = $derived(
+    availableWeeks.find((w) => w.monday === activeWeekMonday) ?? null,
+  );
+
+  const weekLessons = $derived(
+    showSchool ? (lessonsByWeek.get(activeWeekMonday) ?? []) : [],
+  );
+
+  const weekDays = $derived(
+    Array.from({ length: showWeekends ? 7 : 5 }, (_, idx) => addDaysIso(activeWeekMonday, idx)),
+  );
+
+  const weekendDays = $derived([
+    addDaysIso(activeWeekMonday, 5),
+    addDaysIso(activeWeekMonday, 6),
+  ]);
+
+  const weekendEvents = $derived(
+    allUnifiedEvents
+      .filter((item) => eventTouchesRange(item.event, weekendDays[0], weekendDays[1]))
+      .toSorted(
+        (a, b) => a.event.start.localeCompare(b.event.start) || a.event.id.localeCompare(b.event.id),
+      ),
+  );
 
   const dailyWeatherMap = $derived.by(() => {
     const map = new Map<string, WeatherDaily>();
@@ -176,50 +208,128 @@
     return map;
   });
 
-  function truncate(text: string, limit = 25): string {
-    return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+  function selectWeek(mondayIso: string): void {
+    selectedWeekMonday = mondayIso === currentWeekMonday ? null : mondayIso;
   }
+
+  function stepWeek(deltaDays: number): void {
+    selectWeek(addDaysIso(activeWeekMonday, deltaDays));
+  }
+
+  function stepMonth(deltaMonths: number): void {
+    const dt = new Date(activeMonth.year, activeMonth.monthIndex + deltaMonths, 1);
+    activeMonth = { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+  }
+
+  function resetToTodayMonth(): void {
+    const dt = parseIsoDateOnly(todayIso);
+    activeMonth = { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+  }
+
+  const todayDate = $derived(parseIsoDateOnly(todayIso));
+  const isCurrentMonth = $derived(
+    activeMonth.year === todayDate.getFullYear() &&
+      activeMonth.monthIndex === todayDate.getMonth(),
+  );
+
+  const effectiveWeekView = $derived(
+    viewMode === "week" && isCompactContainer ? "cards" : viewMode,
+  );
 </script>
 
 <section id="rozvrh" class="section-card" aria-labelledby="timetable-heading">
   <div class="section-head">
     <h2 id="timetable-heading">
       <Icon name="timetable" />
-      {activeWeekMonday === currentWeekMonday ? "Rozvrh aktuálního týdne" : "Rozvrh týdne"}
+      {viewMode === "month"
+        ? "Měsíční plánovač"
+        : activeWeekMonday === currentWeekMonday
+          ? "Rozvrh a kalendář"
+          : "Rozvrh a kalendář týdne"}
     </h2>
-    <div class="tt-week-nav">
-      {#if availableWeeks.length > 1}
+
+    <div class="cal-controls">
+      <div class="cal-mode-switch" role="group" aria-label="Režim zobrazení kalendáře">
         <button
           type="button"
-          class="btn-chip tt-nav-btn"
-          disabled={activeWeekIndex < 0 || activeWeekIndex >= availableWeeks.length - 1}
-          onclick={selectOlderWeek}
-          aria-label="Starší týden"
-          title="Starší týden"
+          class="cal-mode-btn {viewMode === 'week' ? 'is-active' : ''}"
+          aria-pressed={viewMode === "week"}
+          onclick={() => setViewMode("week")}
+        >
+          Týden
+        </button>
+        <button
+          type="button"
+          class="cal-mode-btn {viewMode === 'cards' ? 'is-active' : ''}"
+          aria-pressed={viewMode === "cards"}
+          onclick={() => setViewMode("cards")}
+        >
+          Karty
+        </button>
+        <button
+          type="button"
+          class="cal-mode-btn {viewMode === 'month' ? 'is-active' : ''}"
+          aria-pressed={viewMode === "month"}
+          onclick={() => setViewMode("month")}
+        >
+          Měsíc
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cal-toolbar">
+    <div class="cal-nav">
+      {#if viewMode === "month"}
+        <button
+          type="button"
+          class="btn-chip cal-nav-btn"
+          onclick={() => stepMonth(-1)}
+          aria-label="Předchozí měsíc"
+          title="Předchozí měsíc"
         >‹</button>
-        <label class="sr-only" for="tt-week-select">Vybrat týden rozvrhu</label>
+        <span class="cal-month-label font-display">
+          {MONTHS_NOM_CS[activeMonth.monthIndex]} {activeMonth.year}
+        </span>
+        <button
+          type="button"
+          class="btn-chip cal-nav-btn"
+          onclick={() => stepMonth(1)}
+          aria-label="Další měsíc"
+          title="Další měsíc"
+        >›</button>
+        {#if !isCurrentMonth}
+          <button type="button" class="btn-chip" onclick={resetToTodayMonth}>
+            Tento měsíc
+          </button>
+        {/if}
+      {:else}
+        <button
+          type="button"
+          class="btn-chip cal-nav-btn"
+          onclick={() => stepWeek(-7)}
+          aria-label="Předchozí týden"
+          title="Předchozí týden"
+        >‹</button>
+        <label class="sr-only" for="tt-week-select">Vybrat týden</label>
         <select
           id="tt-week-select"
           class="tt-week-select"
           value={activeWeekMonday}
-          onchange={(e) => {
-            const val = e.currentTarget.value;
-            selectedWeekMonday = val === currentWeekMonday ? null : val;
-          }}
+          onchange={(e) => selectWeek(e.currentTarget.value)}
         >
           {#each availableWeeks as w (w.monday)}
             <option value={w.monday}>
-              {formatDayShort(w.monday)} – {formatDayShort(w.friday)}{w.monday === currentWeekMonday ? " (aktuální)" : ""}{w.notedCount > 0 ? ` · ${w.notedCount} učiv` : ""}
+              {formatDayShort(w.monday)} – {formatDayShort(showWeekends ? w.sunday : w.friday)}{w.monday === currentWeekMonday ? " (aktuální)" : ""}{w.lessonCount > 0 ? ` · ${w.lessonCount} hod.` : ""}{w.eventCount > 0 ? ` · ${w.eventCount} akcí` : ""}
             </option>
           {/each}
         </select>
         <button
           type="button"
-          class="btn-chip tt-nav-btn"
-          disabled={activeWeekIndex <= 0}
-          onclick={selectNewerWeek}
-          aria-label="Novější týden"
-          title="Novější týden"
+          class="btn-chip cal-nav-btn"
+          onclick={() => stepWeek(7)}
+          aria-label="Další týden"
+          title="Další týden"
         >›</button>
         {#if activeWeekMonday !== currentWeekMonday}
           <button
@@ -230,13 +340,49 @@
             Aktuální týden
           </button>
         {/if}
-      {:else if weekDays.length >= 2}
-        <span class="section-sub">{formatDayShort(weekDays[0])} – {formatDayShort(weekDays[4])}</span>
+      {/if}
+    </div>
+
+    <div class="cal-filters">
+      {#if hasFamily}
+        <button
+          type="button"
+          class="cal-filter-pill {showSchool ? 'is-active' : ''}"
+          aria-pressed={showSchool}
+          onclick={() => (showSchool = !showSchool)}
+        >
+          <span class="source-dot" aria-hidden="true"></span>
+          Škola
+        </button>
+        <button
+          type="button"
+          class="cal-filter-pill {showFamily ? 'is-active' : ''}"
+          aria-pressed={showFamily}
+          onclick={() => (showFamily = !showFamily)}
+        >
+          <span class="source-dot is-family" aria-hidden="true"></span>
+          {dashboard.familyCalendarName}
+        </button>
+      {/if}
+
+      {#if viewMode !== "month"}
+        <button
+          type="button"
+          class="cal-filter-pill {showWeekends ? 'is-active' : ''}"
+          aria-pressed={showWeekends}
+          onclick={() => (showWeekends = !showWeekends)}
+          title="Přepnout pracovní týden (Po–Pá) a celý týden (Po–Ne)"
+        >
+          {showWeekends ? "Po–Ne" : "Po–Pá"}
+          {#if !showWeekends && weekendEvents.length > 0}
+            <span class="cal-pill-count">{weekendEvents.length}</span>
+          {/if}
+        </button>
       {/if}
     </div>
   </div>
 
-  {#if activeWeekMonday !== currentWeekMonday && activeWeekMeta}
+  {#if viewMode !== "month" && activeWeekMonday !== currentWeekMonday && activeWeekMeta && activeWeekMeta.lessonCount > 0}
     <div class="tt-history-banner">
       <span>
         Prohlížíte týden <strong>{formatDayShort(activeWeekMeta.monday)} – {formatDayShort(activeWeekMeta.friday)}</strong>
@@ -250,376 +396,135 @@
     </div>
   {/if}
 
-  {#if lessons.length === 0}
-    <p class="empty-state">Žádné hodiny v tomto týdnu.</p>
-  {:else}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div tabindex="0" role="region" aria-labelledby="timetable-heading" class="table-wrapper">
-      <table class="timetable">
-        <thead>
-          <tr>
-            <th scope="col" class="tt-corner">Hodina</th>
-            {#each weekDays as dayIso}
-              {@const d = parseIsoDateOnly(dayIso)}
-              {@const dw = dailyWeatherMap.get(dayIso)}
-              <th scope="col" class={dayIso === todayIso ? "is-today-col" : ""}>
-                <div class="th-day">
-                  {WEEKDAYS_CS[csWeekdayIndex(d)]}
-                  <span class="th-date">{d.getDate()}.{d.getMonth() + 1}.</span>
-                </div>
-                {#if dw}
-                  <div
-                    class="tt-weather"
-                    title="{dw.label ?? ''}: {formatTemp(dw.temp_min)} až {formatTemp(dw.temp_max)}{typeof dw.precip_prob === 'number' ? `, srážky ${Math.round(dw.precip_prob)}%` : ''}"
-                  >
-                    <Icon name={dw.icon ?? "cloudy"} size="sm" />
-                    <span>{formatTemp(dw.temp_min)}/{formatTemp(dw.temp_max)}</span>
-                    {#if typeof dw.precip_prob === "number" && dw.precip_prob >= 25}
-                      <span class="tt-w-rain">{Math.round(dw.precip_prob)}%</span>
-                    {/if}
-                  </div>
-                {/if}
-              </th>
-            {/each}
-          </tr>
-        </thead>
-        <tbody>
-          {#if hasAnyWeekEvents}
-            <tr class="tt-events-row">
-              <th scope="row" class="tt-period">
-                <span class="tt-pnum">Akce</span>
-                <span class="tt-ptime">události dne</span>
-              </th>
-              {#each weekDays as dayIso}
-                {@const dayEvs = weekEventsByDay.get(dayIso) ?? []}
-                {@const isToday = dayIso === todayIso}
-                {#if dayEvs.length === 0}
-                  <td class="tt-empty {isToday ? 'is-today-col' : ''}" data-day-label={formatDayShort(dayIso)}>
-                    <span class="tt-dash" aria-hidden="true">—</span>
-                  </td>
-                {:else}
-                  <td class={isToday ? "is-today-col" : ""} data-day-label={formatDayShort(dayIso)}>
-                    {#each dayEvs as ev}
-                      {@const links = data?.event_links[ev.id] ?? []}
-                      <div class="tt-event-chip">
-                        <div class="tt-event-head">
-                          <span class="tt-event-time">{eventTimeLabel(ev)}</span>
-                          {#if data?.base_url}
-                            <a
-                              class="tt-ext-link"
-                              href="{data.base_url.replace(/\/$/, '')}/timetable/detail?event={ev.id}"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Otevřít detail v Edookitu"
-                            >↗</a>
-                          {/if}
-                        </div>
-                        <a
-                          class="tt-event-title"
-                          href="#event-{ev.id}"
-                          onclick={() => onJumpToEvent(ev.id)}
-                        >{ev.title}</a>
-                        {#if links.length > 0}
-                          <div class="tt-event-links">
-                            {#each links as m}
-                              {@const sd = parseIsoDateOnly(m.sent)}
-                              <a
-                                class="msg-link-chip"
-                                href="#msg-{m.message_id}"
-                                title="Zdrojová zpráva: {m.subject}"
-                                onclick={() => onJumpToMessage(m.message_id)}
-                              >
-                                ✉ {truncate(m.subject)} ({sd.getDate()}.{sd.getMonth() + 1}.)
-                              </a>
-                            {/each}
-                          </div>
-                        {/if}
-                      </div>
-                    {/each}
-                  </td>
-                {/if}
-              {/each}
-            </tr>
-          {/if}
-
-          {#each visibleSlots as slot}
-            <tr>
-              <th scope="row" class="tt-period">
-                <span class="tt-pnum">{slot.num}.</span>
-                <span class="tt-ptime">{slot.start}–{slot.end}</span>
-              </th>
-              {#each weekDays as dayIso}
-                {@const cellLessons = lessonGrid.get(`${dayIso}|${slot.start}`) ?? []}
-                {@const cellEvents = (weekEventsByDay.get(dayIso) ?? []).filter((ev) =>
-                  eventOverlapsPeriod(ev, dayIso, slot.start, slot.end),
-                )}
-                {@const isToday = dayIso === todayIso}
-                {#if cellLessons.length === 0 && cellEvents.length === 0}
-                  <td class="tt-empty {isToday ? 'is-today-col' : ''}" data-day-label={formatDayShort(dayIso)}>
-                    <span class="tt-dash" aria-hidden="true">—</span>
-                  </td>
-                {:else}
-                  <td class={isToday ? "is-today-col" : ""} data-day-label={formatDayShort(dayIso)}>
-                    {#each cellEvents as ev}
-                      {@const links = data?.event_links[ev.id] ?? []}
-                      <div class="tt-event-overlay">
-                        <div class="tt-event-head">
-                          <span class="badge badge-event">Akce · {eventTimeLabel(ev)}</span>
-                          {#if data?.base_url}
-                            <a
-                              class="tt-ext-link"
-                              href="{data.base_url.replace(/\/$/, '')}/timetable/detail?event={ev.id}"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Otevřít v Edookitu"
-                            >↗</a>
-                          {/if}
-                        </div>
-                        <a
-                          class="tt-event-title"
-                          href="#event-{ev.id}"
-                          onclick={() => onJumpToEvent(ev.id)}
-                        >{ev.title}</a>
-                        {#if links.length > 0}
-                          <div class="tt-event-links">
-                            {#each links as m}
-                              {@const sd = parseIsoDateOnly(m.sent)}
-                              <a
-                                class="msg-link-chip"
-                                href="#msg-{m.message_id}"
-                                title="Zdrojová zpráva: {m.subject}"
-                                onclick={() => onJumpToMessage(m.message_id)}
-                              >
-                                ✉ {truncate(m.subject)} ({sd.getDate()}.{sd.getMonth() + 1}.)
-                              </a>
-                            {/each}
-                          </div>
-                        {/if}
-                      </div>
-                    {/each}
-
-                    {#each cellLessons as lesson}
-                      <div
-                        class="tt-lesson {lesson.is_cancelled ? 'is-cancelled' : lesson.is_changed ? 'is-changed' : ''}"
-                        title={lesson.subject}
-                      >
-                        <div class="tt-top">
-                          <strong>{lesson.subject}</strong>
-                          {#if lesson.room}
-                            <span class="tt-room">{lesson.room}</span>
-                          {/if}
-                          {#if lesson.is_cancelled}
-                            <span class="badge badge-danger">Zrušeno</span>
-                          {:else if lesson.is_changed}
-                            <span class="badge badge-warn">Změna</span>
-                          {/if}
-                        </div>
-                        {#if lesson.note}
-                          <div class="tt-note">{lesson.note}</div>
-                        {/if}
-                      </div>
-                    {/each}
-                  </td>
-                {/if}
-              {/each}
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+  {#if viewMode !== "month" && weekLessons.length === 0 && showSchool}
+    <div class="cal-info-note">
+      Pro tento týden zatím není načten školní rozvrh — zobrazeny akce a rodinný kalendář.
     </div>
   {/if}
+
+  <div class="cal-stage" bind:this={stageEl}>
+    {#if viewMode === "month"}
+      <MonthPlanner
+        year={activeMonth.year}
+        monthIndex={activeMonth.monthIndex}
+        {todayIso}
+        allLessons={showSchool ? allLessons : []}
+        {periods}
+        events={allUnifiedEvents}
+        homework={showSchool ? (data?.homework ?? []) : []}
+        exams={showSchool ? (data?.exams ?? []) : []}
+        {dailyWeatherMap}
+        onInspect={(item) => (inspectedItem = item)}
+        onOpenWeek={(mondayIso) => {
+          selectWeek(mondayIso);
+          setViewMode("week");
+        }}
+      />
+    {:else if effectiveWeekView === "cards"}
+      <WeekDayCards
+        {weekDays}
+        {todayIso}
+        lessons={weekLessons}
+        {periods}
+        events={allUnifiedEvents}
+        {dailyWeatherMap}
+        {weekendEvents}
+        {showWeekends}
+        onToggleWeekends={() => (showWeekends = !showWeekends)}
+        onInspect={(item) => (inspectedItem = item)}
+        {onJumpToMessage}
+      />
+    {:else}
+      <WeekTimeGrid
+        {weekDays}
+        {todayIso}
+        now={dashboard.now}
+        lessons={weekLessons}
+        {periods}
+        events={allUnifiedEvents}
+        {dailyWeatherMap}
+        {weekendEvents}
+        {showWeekends}
+        onToggleWeekends={() => (showWeekends = !showWeekends)}
+        onInspect={(item) => (inspectedItem = item)}
+      />
+    {/if}
+  </div>
+
+  <CalendarDetailDialog
+    item={inspectedItem}
+    onClose={() => (inspectedItem = null)}
+    {onJumpToMessage}
+    {onJumpToEvent}
+  />
 </section>
 
 <style>
-  .timetable {
-    inline-size: 100%;
-    border-collapse: separate;
-    border-spacing: 0;
-    font-size: 0.86rem;
-  }
-
-  .timetable th,
-  .timetable td {
-    padding: 0.55rem 0.65rem;
-    border-block-end: 1px solid var(--border);
-    border-inline-end: 1px solid var(--border);
-    vertical-align: top;
-    text-align: start;
-  }
-
-  .timetable thead th {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 2;
-    background: var(--surface-alt);
-    font-weight: 700;
-  }
-
-  .timetable tbody th.tt-period {
-    position: sticky;
-    inset-inline-start: 0;
-    z-index: 1;
-    background: var(--surface);
-    white-space: nowrap;
-    min-inline-size: 6.2rem;
-  }
-
-  .tt-pnum {
-    display: block;
-    font-weight: 700;
-  }
-
-  .tt-ptime,
-  .th-date {
-    font-size: 0.76rem;
-    font-weight: 500;
-    color: var(--muted);
-  }
-
-  .th-day {
+  .cal-controls {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.3rem;
-  }
-
-  .tt-weather {
-    margin-block-start: 0.25rem;
-    display: inline-flex;
     align-items: center;
-    gap: 0.28rem;
-    padding: 0.14rem 0.42rem;
+    gap: 0.45rem;
+  }
+
+  .cal-mode-switch {
+    display: inline-flex;
+    flex-wrap: wrap;
+    padding: 0.18rem;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--surface-alt);
     border: 1px solid var(--border);
-    font-size: 0.74rem;
-    font-weight: 600;
   }
 
-  .tt-w-rain {
-    color: var(--ic-rain);
-  }
-
-  .timetable .is-today-col {
-    background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
-  }
-
-  .timetable thead .is-today-col {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .tt-events-row td {
-    background: color-mix(in srgb, var(--event-bg) 35%, var(--surface));
-  }
-
-  .tt-events-row td.tt-empty {
+  .cal-mode-btn {
+    border: 0;
     background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.24rem 0.68rem;
+    border-radius: 999px;
+    cursor: pointer;
   }
 
-  .tt-event-chip,
-  .tt-event-overlay {
-    padding: 0.38rem 0.48rem;
-    border-radius: 8px;
-    background: var(--event-bg);
-    border: 1px solid var(--event-border);
-    color: var(--event-text);
-    display: grid;
-    gap: 0.2rem;
+  .cal-mode-btn:hover {
+    color: var(--text);
   }
 
-  .tt-event-chip + .tt-event-chip,
-  .tt-event-overlay + .tt-event-overlay,
-  .tt-event-overlay + .tt-lesson {
-    margin-block-start: 0.35rem;
+  .cal-mode-btn.is-active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
   }
 
-  .tt-event-head {
+  .cal-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.35rem;
+    gap: 0.55rem 0.75rem;
+    margin-block-end: 0.85rem;
   }
 
-  .tt-event-time {
-    font-size: 0.74rem;
-    font-weight: 700;
-  }
-
-  .tt-event-title {
-    font-size: 0.82rem;
-    font-weight: 700;
-    color: inherit;
-    text-decoration: none;
-    line-height: 1.25;
-  }
-
-  .tt-event-title:hover {
-    text-decoration: underline;
-  }
-
-  .tt-ext-link {
-    font-size: 0.76rem;
-    font-weight: 600;
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .tt-event-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-
-  .tt-lesson {
-    display: grid;
-    gap: 0.15rem;
-  }
-
-  .tt-lesson.is-changed {
-    background: var(--warn-soft);
-    padding: 0.25rem 0.35rem;
-    border-radius: 6px;
-  }
-
-  .tt-lesson.is-cancelled {
-    background: var(--danger-soft);
-    padding: 0.25rem 0.35rem;
-    border-radius: 6px;
-    text-decoration: line-through;
-  }
-
-  .tt-room {
-    font-size: 0.76rem;
-    color: var(--muted);
-  }
-
-  .tt-note {
-    font-size: 0.77rem;
-    color: var(--text);
-    opacity: 0.9;
-    line-height: 1.35;
-    margin-block-start: 0.2rem;
-    padding-inline-start: 0.44rem;
-    border-inline-start: 2px solid var(--accent);
-  }
-
-  .tt-week-nav {
+  .cal-nav {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
+    min-inline-size: 0;
   }
 
-  .tt-nav-btn {
+  .cal-nav-btn {
     padding-inline: 0.58rem;
     font-size: 0.95rem;
     line-height: 1.1;
   }
 
-  .tt-nav-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
+  .cal-month-label {
+    font-size: 1.02rem;
+    font-weight: 600;
+    padding-inline: 0.35rem;
   }
 
   .tt-week-select {
@@ -634,13 +539,63 @@
     max-inline-size: 100%;
   }
 
+  .cal-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .cal-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.36rem;
+    padding: 0.28rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    opacity: 0.68;
+  }
+
+  .cal-filter-pill.is-active {
+    opacity: 1;
+    color: var(--text);
+    background: var(--surface-alt);
+    border-color: color-mix(in oklab, var(--accent) 40%, var(--border));
+  }
+
+  .cal-filter-pill:hover,
+  .cal-filter-pill:focus-visible {
+    border-color: var(--accent);
+    opacity: 1;
+  }
+
+  .cal-pill-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 1.1rem;
+    block-size: 1.1rem;
+    padding-inline: 0.26rem;
+    border-radius: 999px;
+    background: var(--honey-soft);
+    color: var(--honey);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+
   .tt-history-banner {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    margin-block-end: 0.85rem;
+    margin-block-end: 0.75rem;
     padding: 0.55rem 0.8rem;
     border-radius: 12px;
     background: color-mix(in oklab, var(--accent-soft) 55%, var(--surface));
@@ -648,53 +603,17 @@
     font-size: 0.84rem;
   }
 
-  .tt-dash {
+  .cal-info-note {
+    margin-block-end: 0.75rem;
+    padding: 0.5rem 0.78rem;
+    border-radius: 10px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
     color: var(--muted);
+    font-size: 0.82rem;
   }
 
-  @container (width < 680px) {
-    .timetable,
-    .timetable thead,
-    .timetable tbody,
-    .timetable tr,
-    .timetable th,
-    .timetable td {
-      display: block;
-    }
-
-    .timetable thead {
-      display: none;
-    }
-
-    .timetable tbody tr {
-      border-block-end: 2px solid var(--border);
-    }
-
-    .timetable tbody th.tt-period {
-      position: sticky;
-      inset-block-start: 0;
-      z-index: 2;
-      background: var(--surface-alt);
-      display: flex;
-      gap: 0.5rem;
-      align-items: baseline;
-    }
-
-    .timetable td {
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-      border-inline-end: none;
-    }
-
-    .timetable td.tt-empty {
-      display: none;
-    }
-
-    .timetable td::before {
-      content: attr(data-day-label) ":";
-      font-weight: 700;
-      color: var(--muted);
-    }
+  .cal-stage {
+    min-inline-size: 0;
   }
 </style>

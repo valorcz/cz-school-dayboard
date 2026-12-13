@@ -8,6 +8,7 @@ import {
 import type {
   DashboardData,
   ExamItem,
+  FamilyEvent,
   HomeworkItem,
   Lesson,
   MessageSummary,
@@ -62,11 +63,16 @@ export function getAutoDayPhase(hour: number): DayPhase {
   return "night";
 }
 
+export type CombinedUpcomingEvent =
+  | { kind: "school"; event: SchoolEvent }
+  | { kind: "family"; event: FamilyEvent };
+
 export interface DayBriefing {
   phase: DayPhase;
   cardOrder: NowCardKey[];
   focusDayIso: string | null;
   focusDayTitle: string;
+  tomorrowIso: string;
   isFocusToday: boolean;
   isFocusTomorrow: boolean;
   focusLessons: Lesson[];
@@ -75,7 +81,12 @@ export interface DayBriefing {
   pickupTime: string | null;
   firstLessonTime: string | null;
   changedOrCancelled: Lesson[];
+  todayEvents: SchoolEvent[];
+  tomorrowEvents: SchoolEvent[];
   focusEvents: SchoolEvent[];
+  todayFamilyEvents: FamilyEvent[];
+  tomorrowFamilyEvents: FamilyEvent[];
+  focusFamilyEvents: FamilyEvent[];
   weatherDateIso: string;
   focusWeather: WeatherDaily | null;
   focusHourly: WeatherHourSlot[];
@@ -84,6 +95,8 @@ export interface DayBriefing {
   dueSoonHomework: HomeworkItem[];
   upcomingExams: ExamItem[];
   upcomingEvents: SchoolEvent[];
+  upcomingFamilyEvents: FamilyEvent[];
+  upcomingCombinedEvents: CombinedUpcomingEvent[];
   unreadMessages: MessageSummary[];
   highlightMessages: MessageSummary[];
   unpaidAmount: number;
@@ -159,8 +172,29 @@ export function buildDayBriefing(
       ? formatTimeOnly(activeFocusLessons[activeFocusLessons.length - 1].end)
       : null;
 
+  const todayEvents = (data.events ?? [])
+    .filter((ev) => eventTouchesDay(ev, todayIso))
+    .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+
+  const tomorrowEvents = (data.events ?? [])
+    .filter((ev) => eventTouchesDay(ev, tomorrowIso))
+    .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+
   const focusEvents = focusDayIso
     ? (data.events ?? [])
+        .filter((ev) => eventTouchesDay(ev, focusDayIso))
+        .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
+    : [];
+
+  const familyEvents = data.family_calendar?.events ?? [];
+  const todayFamilyEvents = familyEvents
+    .filter((ev) => eventTouchesDay(ev, todayIso))
+    .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+  const tomorrowFamilyEvents = familyEvents
+    .filter((ev) => eventTouchesDay(ev, tomorrowIso))
+    .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+  const focusFamilyEvents = focusDayIso
+    ? familyEvents
         .filter((ev) => eventTouchesDay(ev, focusDayIso))
         .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
     : [];
@@ -200,6 +234,17 @@ export function buildDayBriefing(
     .filter((ev) => (ev.end || ev.start).slice(0, 10) >= todayIso)
     .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
 
+  const upcomingFamilyEvents = familyEvents
+    .filter((ev) => (ev.end || ev.start).slice(0, 10) >= todayIso)
+    .toSorted((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+
+  const upcomingCombinedEvents: CombinedUpcomingEvent[] = [
+    ...upcomingEvents.map((event) => ({ kind: "school" as const, event })),
+    ...upcomingFamilyEvents.map((event) => ({ kind: "family" as const, event })),
+  ].toSorted(
+    (a, b) => a.event.start.localeCompare(b.event.start) || a.event.id.localeCompare(b.event.id),
+  );
+
   const inbox = data.inbox ?? [];
   const unreadMessages = inbox.filter((m) => m.unread);
   const highlightMessages = (unreadMessages.length > 0 ? unreadMessages : inbox).slice(0, 3);
@@ -223,6 +268,7 @@ export function buildDayBriefing(
     focusDayTitle: focusDayIso
       ? formatDayHeadline(focusDayIso, todayIso, tomorrowIso)
       : "Žádné hodiny",
+    tomorrowIso,
     isFocusToday: focusDayIso === todayIso,
     isFocusTomorrow: focusDayIso === tomorrowIso,
     focusLessons,
@@ -231,7 +277,12 @@ export function buildDayBriefing(
     pickupTime,
     firstLessonTime,
     changedOrCancelled,
+    todayEvents,
+    tomorrowEvents,
     focusEvents,
+    todayFamilyEvents,
+    tomorrowFamilyEvents,
+    focusFamilyEvents,
     weatherDateIso,
     focusWeather,
     focusHourly,
@@ -240,6 +291,8 @@ export function buildDayBriefing(
     dueSoonHomework,
     upcomingExams,
     upcomingEvents,
+    upcomingFamilyEvents,
+    upcomingCombinedEvents,
     unreadMessages,
     highlightMessages,
     unpaidAmount: Number.isFinite(unpaidAmount) ? unpaidAmount : 0,

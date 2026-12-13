@@ -132,3 +132,50 @@ def test_derive_packing_hints_tiers() -> None:
         {"feels_min": 18.0, "temp_max": 28.0, "precip_prob": 10, "precip_mm": 0.0, "icon": "sun", "wind_max_kmh": 10}
     )
     assert any("Kšiltovka" in h["text"] for h in summer)
+
+
+def test_normalize_open_meteo_extracts_uv_and_daytime_precip_hours() -> None:
+    raw = {
+        "current": {"time": "2026-12-13T08:00", "temperature_2m": 2.0, "weather_code": 61, "is_day": 1},
+        "daily": {
+            "time": ["2026-12-13", "2026-12-14"],
+            "weather_code": [61, 71],
+            "temperature_2m_min": [0.0, -3.0],
+            "temperature_2m_max": [4.0, 0.0],
+            "apparent_temperature_min": [-3.0, -7.0],
+            "apparent_temperature_max": [1.0, -3.0],
+            "precipitation_sum": [1.5, 2.0],
+            "precipitation_probability_max": [65, 80],
+            "wind_speed_10m_max": [14.0, 18.0],
+            "uv_index_max": [1.2, 0.8],
+            "sunrise": ["2026-12-13T07:45", "2026-12-14T07:46"],
+            "sunset": ["2026-12-13T16:00", "2026-12-14T16:00"],
+        },
+        "hourly": {
+            "time": [
+                "2026-12-13T02:00",
+                "2026-12-13T08:00",
+                "2026-12-13T13:00",
+                "2026-12-14T09:00",
+                "2026-12-14T22:00",
+            ],
+            "temperature_2m": [1.0, 2.0, 4.0, -2.0, -4.0],
+            "apparent_temperature": [-2.0, -1.0, 1.0, -6.0, -8.0],
+            "precipitation_probability": [90, 60, 10, 75, 80],
+            "precipitation": [1.0, 0.3, 0.0, 0.4, 0.5],
+            "weather_code": [61, 61, 3, 71, 71],
+            "wind_speed_10m": [10.0, 12.0, 14.0, 16.0, 12.0],
+        },
+    }
+
+    norm = normalize_open_meteo(raw, city="Brno")
+    d0, d1 = norm["daily"]
+    assert d0["uv_index_max"] == 1.2
+    # 02:00 is outside daytime 07..20, so only hour 8 is recorded.
+    assert d0["precip_hours"] == [8]
+    assert d0["snow_hours"] == []
+
+    assert d1["uv_index_max"] == 0.8
+    # 22:00 is outside daytime 07..20, so only hour 9 is recorded.
+    assert d1["precip_hours"] == [9]
+    assert d1["snow_hours"] == [9]

@@ -105,11 +105,27 @@ def test_build_and_export_dashboard_payload(tmp_path: Path) -> None:
             }
         ],
         school_name="ZŠ Ukázková",
+        family_calendar={
+            "fetched_at": "2026-12-01T07:30:00+01:00",
+            "name": "Rodinný kalendář",
+            "events": [
+                {
+                    "id": "family-1",
+                    "title": "Zubař",
+                    "start": "2026-12-02T14:00:00+01:00",
+                    "end": "2026-12-02T15:00:00+01:00",
+                    "all_day": False,
+                }
+            ],
+            "error": None,
+        },
     )
 
     assert payload["schema_version"] == 1
     assert payload["school"] == "example-school"
     assert payload["school_name"] == "ZŠ Ukázková"
+    assert payload["family_calendar"]["name"] == "Rodinný kalendář"
+    assert payload["family_calendar"]["events"][0]["title"] == "Zubař"
     assert payload["messages"]["101"]["body_text"] == "Ahoj"
     assert payload["event_links"]["ev-100"][0]["message_id"] == 101
     assert payload["timetable_history"]["lessons"][0]["note"] == "Násobilka"

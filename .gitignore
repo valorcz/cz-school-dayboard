@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.sample
 .local/
 .venv/
 data/

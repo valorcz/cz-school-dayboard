@@ -29,6 +29,11 @@ from pyedookit.parsers.timetable import parse_periods, parse_timetable
 
 from .config import Config
 from .export import build_dashboard_payload, export_web_data, load_cached_messages_map
+from .family_calendar import (
+    fetch_family_calendar,
+    load_family_calendar,
+    merge_and_save_family_calendar,
+)
 from .ics import generate_ics
 from .linking import link_events_to_messages
 from .markdown import render_outputs
@@ -711,6 +716,7 @@ def materialize_outputs(
     web_dir.mkdir(parents=True, exist_ok=True)
     (web_dir / "school.ics").write_text(ics_content, encoding="utf-8", newline="")
     weather = load_weather(data_dir)
+    family_calendar = load_family_calendar(data_dir)
     payload = build_dashboard_payload(
         snapshot,
         messages_dir,
@@ -720,6 +726,7 @@ def materialize_outputs(
         timetable_history=timetable_history,
         inbox_history=inbox_history,
         school_name=school_name,
+        family_calendar=family_calendar,
     )
     export_web_data(payload, web_dir)
     return output_dir
@@ -745,10 +752,27 @@ def merge_and_save_weather(data_dir: Path, fresh: dict[str, Any]) -> dict[str, A
     return fresh
 
 
+async def sync_family_calendar(config: Config) -> dict[str, Any] | None:
+    """Fetch configured family iCal feed, persist `data/family_calendar.json`, and update `data.json`."""
+    fresh = await fetch_family_calendar(config)
+    saved = merge_and_save_family_calendar(config.data_dir, fresh)
+    if (config.data_dir / "snapshot.json").exists():
+        materialize_outputs(
+            load_snapshot(config.data_dir),
+            config.data_dir,
+            retention_days=config.timetable_retention_days,
+            school_name=config.school_name or config.school,
+        )
+    return saved
+
+
 async def sync_weather(config: Config) -> dict[str, Any]:
     """Fetch Open-Meteo + Alojz.cz forecasts, persist `data/weather.json`, and update `data.json`."""
     fresh = await fetch_weather(config)
     weather = merge_and_save_weather(config.data_dir, fresh)
+    if config.family_ical_url:
+        fresh_cal = await fetch_family_calendar(config)
+        merge_and_save_family_calendar(config.data_dir, fresh_cal)
     if (config.data_dir / "snapshot.json").exists():
         materialize_outputs(
             load_snapshot(config.data_dir),
@@ -792,6 +816,9 @@ async def sync_portal(
 
     fresh_weather = await fetch_weather(config)
     merge_and_save_weather(config.data_dir, fresh_weather)
+    if config.family_ical_url:
+        fresh_cal = await fetch_family_calendar(config)
+        merge_and_save_family_calendar(config.data_dir, fresh_cal)
     materialize_outputs(
         snapshot,
         config.data_dir,
@@ -837,6 +864,9 @@ async def backfill_portal(
 
     fresh_weather = await fetch_weather(config)
     merge_and_save_weather(config.data_dir, fresh_weather)
+    if config.family_ical_url:
+        fresh_cal = await fetch_family_calendar(config)
+        merge_and_save_family_calendar(config.data_dir, fresh_cal)
     materialize_outputs(
         snapshot,
         config.data_dir,

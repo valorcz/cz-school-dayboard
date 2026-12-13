@@ -81,6 +81,7 @@ def build_dashboard_payload(
     timetable_history: dict[str, Any] | None = None,
     inbox_history: list[dict[str, Any]] | None = None,
     school_name: str | None = None,
+    family_calendar: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the normalized `data.json` payload consumed by the Svelte frontend."""
     cached_messages = load_cached_messages_map(messages_dir)
@@ -131,6 +132,7 @@ def build_dashboard_payload(
         "payments": snapshot.get("payments"),
         "grades": grades_payload,
         "weather": weather,
+        "family_calendar": family_calendar,
         "errors": snapshot.get("errors") or {},
     }
 

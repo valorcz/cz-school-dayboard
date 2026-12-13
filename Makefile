@@ -5,7 +5,7 @@ BACKFILL_WEEKS ?= 52
 PORT ?= 8000
 
 .DEFAULT_GOAL := help
-.PHONY: help install sync backfill sync-unread sync-login summary web web-build web-dev weather serve capture test clean
+.PHONY: help install sync backfill sync-unread sync-login summary web web-build web-dev weather calendar serve capture test clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -42,6 +42,9 @@ web-dev: web ## Run Vite HMR dev server backed by data/output/web/data.json
 
 weather: ## Fetch Open-Meteo + Alojz.cz weather and update data.json
 	$(UV) run edookit-client weather
+
+calendar: ## Fetch configured family Google iCal feed and update data.json
+	$(UV) run edookit-client calendar
 
 serve: web ## Ensure Svelte build exists, refresh data.json, and serve on 127.0.0.1:$(PORT)
 	@test -f data/output/web/index.html || $(MAKE) web-build

@@ -26,6 +26,26 @@ export interface SchoolEvent {
   created_by?: string | null;
 }
 
+export interface FamilyEvent {
+  id: string;
+  uid?: string | null;
+  title: string;
+  start: string;
+  end: string;
+  all_day?: boolean;
+  description?: string | null;
+  location?: string | null;
+  source?: "family";
+  calendar_name?: string;
+}
+
+export interface FamilyCalendarData {
+  fetched_at?: string;
+  name: string;
+  events: FamilyEvent[];
+  error?: string | null;
+}
+
 export interface HomeworkItem {
   id: number;
   title: string;
@@ -154,6 +174,9 @@ export interface WeatherDaily {
   precip_mm?: number | null;
   precip_prob?: number | null;
   wind_max_kmh?: number | null;
+  uv_index_max?: number | null;
+  precip_hours?: number[];
+  snow_hours?: number[];
   sunrise?: string | null;
   sunset?: string | null;
 }
@@ -220,5 +243,6 @@ export interface DashboardData {
   payments: PaymentsData | null;
   grades: GradesData | null;
   weather: WeatherData | null;
+  family_calendar?: FamilyCalendarData | null;
   errors: Record<string, string>;
 }

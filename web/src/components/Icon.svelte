@@ -10,6 +10,7 @@
 
 <svg
   class="icon icon-{size} {spin ? 'is-spinning' : ''}"
+  viewBox="0 0 24 24"
   aria-hidden="true"
   focusable="false"
 >

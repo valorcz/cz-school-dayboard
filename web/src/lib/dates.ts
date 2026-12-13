@@ -12,6 +12,21 @@ export const WEEKDAYS_CS = [
 
 export const WEEKDAYS_SHORT_CS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"] as const;
 
+export const MONTHS_NOM_CS = [
+  "Leden",
+  "Únor",
+  "Březen",
+  "Duben",
+  "Květen",
+  "Červen",
+  "Červenec",
+  "Srpen",
+  "Září",
+  "Říjen",
+  "Listopad",
+  "Prosinec",
+] as const;
+
 export const MONTHS_GEN_CS = [
   "ledna",
   "února",
@@ -118,9 +133,19 @@ export function relativeDateBadge(
   return { text: `Za ${delta} dní`, kind: "later" };
 }
 
-export function eventTouchesDay(ev: SchoolEvent, dayIso: string): boolean {
+export function effectiveEndDayIso(ev: { start: string; end?: string | null }): string {
+  const startDay = ev.start.slice(0, 10);
+  const rawEnd = ev.end || ev.start;
+  let endDay = rawEnd.slice(0, 10);
+  if (rawEnd.includes("T") && rawEnd.slice(11, 16) === "00:00" && endDay > startDay) {
+    endDay = addDaysIso(endDay, -1);
+  }
+  return endDay >= startDay ? endDay : startDay;
+}
+
+export function eventTouchesDay(ev: { start: string; end?: string | null }, dayIso: string): boolean {
   const s = ev.start.slice(0, 10);
-  const e = (ev.end || ev.start).slice(0, 10);
+  const e = effectiveEndDayIso(ev);
   return s <= dayIso && dayIso <= e;
 }
 

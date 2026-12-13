@@ -10,7 +10,7 @@
   } from "../lib/dates";
   import { extractSnippet, matchesQuery, mondayOfIso } from "../lib/search";
   import { dashboard } from "../lib/store.svelte";
-  import type { Lesson, MessageSummary, SchoolEvent } from "../lib/types";
+  import type { FamilyEvent, Lesson, MessageSummary, SchoolEvent } from "../lib/types";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -45,6 +45,7 @@
   const inbox = $derived(data?.inbox ?? []);
   const messagesMap = $derived(data?.messages ?? {});
   const events = $derived(data?.events ?? []);
+  const familyEvents = $derived(data?.family_calendar?.events ?? []);
   const retentionDays = $derived(data?.timetable_history?.retention_days ?? 730);
 
   const stats = $derived.by(() => {
@@ -69,6 +70,7 @@
       messagesCount: inbox.length,
       fullMessagesCount: Object.keys(messagesMap).length,
       eventsCount: events.length,
+      familyEventsCount: familyEvents.length,
     };
   });
 
@@ -146,30 +148,48 @@
       .toSorted((a, b) => b.sent.localeCompare(a.sent));
   });
 
+  type ArchiveEvent =
+    | { kind: "school"; event: SchoolEvent }
+    | { kind: "family"; event: FamilyEvent };
+
   const filteredEvents = $derived.by(() => {
     const linksMap = data?.event_links ?? {};
-    return events
-      .filter((ev) => {
+    const combined: ArchiveEvent[] = [
+      ...events.map((event) => ({ kind: "school" as const, event })),
+      ...familyEvents.map((event) => ({ kind: "family" as const, event })),
+    ];
+    return combined
+      .filter((item) => {
+        const ev = item.event;
         const sDay = ev.start.slice(0, 10);
         const eDay = (ev.end || ev.start).slice(0, 10);
         if (dateFrom && eDay < dateFrom) return false;
         if (dateTo && sDay > dateTo) return false;
-        const linkedSubjects = (linksMap[ev.id] ?? []).map((m) => m.subject);
+        if (item.kind === "school") {
+          const linkedSubjects = (linksMap[item.event.id] ?? []).map((m) => m.subject);
+          return matchesQuery(query, [
+            item.event.title,
+            item.event.description,
+            item.event.created_by,
+            sDay,
+            ...linkedSubjects,
+          ]);
+        }
         return matchesQuery(query, [
           ev.title,
           ev.description,
-          ev.created_by,
+          item.event.location,
+          item.event.calendar_name,
           sDay,
-          ...linkedSubjects,
         ]);
       })
-      .toSorted((a, b) => b.start.localeCompare(a.start));
+      .toSorted((a, b) => b.event.start.localeCompare(a.event.start));
   });
 
   type UnifiedResult =
     | { kind: "lesson"; sortKey: string; lesson: Lesson }
     | { kind: "message"; sortKey: string; message: MessageSummary; bodyText: string }
-    | { kind: "event"; sortKey: string; event: SchoolEvent };
+    | { kind: "event"; sortKey: string; item: ArchiveEvent };
 
   const unifiedResults = $derived.by(() => {
     const items: UnifiedResult[] = [];
@@ -180,8 +200,8 @@
       const bodyText = messagesMap[String(message.id)]?.body_text ?? message.preview ?? "";
       items.push({ kind: "message", sortKey: message.sent, message, bodyText });
     }
-    for (const event of filteredEvents) {
-      items.push({ kind: "event", sortKey: event.start, event });
+    for (const item of filteredEvents) {
+      items.push({ kind: "event", sortKey: item.event.start, item });
     }
     items.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
     return items;
@@ -233,7 +253,7 @@
       <strong>{stats.messagesCount}</strong> zpráv <span class="muted">({stats.fullMessagesCount} s plným textem)</span>
     </div>
     <div class="arch-stat-pill">
-      <strong>{stats.eventsCount}</strong> školních akcí
+      <strong>{stats.eventsCount}</strong> školních akcí{#if stats.familyEventsCount > 0} · <strong>{stats.familyEventsCount}</strong> rodinných{/if}
     </div>
   </div>
 
@@ -502,13 +522,21 @@
       <p class="empty-state">Žádná akce neodpovídá hledání.</p>
     {:else}
       <div class="item-list">
-        {#each filteredEvents.slice(0, allLimit) as ev (ev.id)}
+        {#each filteredEvents.slice(0, allLimit) as item (item.event.id)}
+          {@const ev = item.event}
           <article class="item-row arch-result-row">
             <div class="item-meta">
-              <span class="badge badge-event">Akce</span>
+              {#if item.kind === "family"}
+                <span class="badge badge-family">{item.event.calendar_name || dashboard.familyCalendarName}</span>
+              {:else}
+                <span class="badge badge-event">Akce</span>
+              {/if}
               <span class="muted">{formatDateTimeCs(ev.start)}</span>
             </div>
             <h3 class="item-title">{ev.title}</h3>
+            {#if item.kind === "family" && item.event.location}
+              <p class="item-foot">{item.event.location}</p>
+            {/if}
             {#if ev.description}
               <p class="item-desc">{extractSnippet(ev.description, query)}</p>
             {/if}
@@ -584,20 +612,28 @@
               </div>
             </article>
           {:else}
+            {@const ev = item.item.event}
             <article class="item-row arch-result-row">
               <div class="item-meta">
-                <span class="badge badge-event">Akce</span>
-                <span class="muted">{formatDateTimeCs(item.event.start)}</span>
+                {#if item.item.kind === "family"}
+                  <span class="badge badge-family">{item.item.event.calendar_name || dashboard.familyCalendarName}</span>
+                {:else}
+                  <span class="badge badge-event">Akce</span>
+                {/if}
+                <span class="muted">{formatDateTimeCs(ev.start)}</span>
               </div>
-              <h3 class="item-title">{item.event.title}</h3>
-              {#if item.event.description}
-                <p class="item-desc">{extractSnippet(item.event.description, query)}</p>
+              <h3 class="item-title">{ev.title}</h3>
+              {#if item.item.kind === "family" && item.item.event.location}
+                <p class="item-foot">{item.item.event.location}</p>
+              {/if}
+              {#if ev.description}
+                <p class="item-desc">{extractSnippet(ev.description, query)}</p>
               {/if}
               <div class="item-links">
                 <button
                   type="button"
                   class="btn-chip"
-                  onclick={() => onJumpToEvent(item.event.id)}
+                  onclick={() => onJumpToEvent(ev.id)}
                 >
                   Otevřít akci →
                 </button>

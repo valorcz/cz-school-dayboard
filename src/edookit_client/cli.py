@@ -16,6 +16,7 @@ from pyedookit import CAPTURE_PAGES, EdookitError
 
 from .config import Config, load_config
 from .export import load_cached_messages_map
+from .family_calendar import load_family_calendar
 from .linking import normalize_cs
 from .server import run_server
 from .session_store import get_authenticated_client
@@ -26,11 +27,22 @@ from .sync import (
     load_snapshot,
     load_timetable_history,
     materialize_outputs,
+    sync_family_calendar,
     sync_portal,
     sync_weather,
 )
 
-_SUBCOMMANDS = {"sync", "backfill", "summary", "web", "weather", "capture", "search", "serve"}
+_SUBCOMMANDS = {
+    "sync",
+    "backfill",
+    "summary",
+    "web",
+    "weather",
+    "calendar",
+    "capture",
+    "search",
+    "serve",
+}
 
 _EXTRA_CAPTURE_PATHS: dict[str, tuple[str, bool]] = {
     "events": ("/timetable/upcoming", True),
@@ -165,6 +177,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "weather",
         help="Fetch Open-Meteo + Alojz.cz weather and rebuild the static web dashboard.",
+    )
+
+    sub.add_parser(
+        "calendar",
+        help="Fetch configured family Google iCal feed and rebuild the static web dashboard.",
     )
 
     capture_cmd = sub.add_parser(
@@ -450,7 +467,39 @@ def search_archive(
                 }
             )
 
-    if search_type == "all":
+        family_cal = load_family_calendar(data_dir)
+        for ev in (family_cal or {}).get("events") or []:
+            start_raw = str(ev.get("start") or "")
+            end_raw = str(ev.get("end") or start_raw)
+            start_day = start_raw[:10]
+            end_day = end_raw[:10]
+            if date_from and end_day < date_from:
+                continue
+            if date_to and start_day > date_to:
+                continue
+            if not _matches_tokens(
+                tokens,
+                ev.get("title"),
+                ev.get("description"),
+                ev.get("location"),
+                ev.get("calendar_name"),
+                start_day,
+            ):
+                continue
+            results.append(
+                {
+                    "type": "family_event",
+                    "sort_key": start_raw,
+                    "id": ev.get("id"),
+                    "day": start_day,
+                    "end_day": end_day,
+                    "title": ev.get("title") or "Událost",
+                    "description": ev.get("description") or "",
+                    "location": ev.get("location") or "",
+                }
+            )
+
+    if search_type in ("all", "events"):
         results.sort(key=lambda item: str(item.get("sort_key") or ""), reverse=True)
     return results[: max(0, limit)] if limit > 0 else results
 
@@ -475,6 +524,12 @@ def _print_search_results(results: list[dict[str, Any]]) -> None:
             desc = " ".join(str(item.get("description") or "").split())[:140]
             desc_part = f" — {desc}" if desc else ""
             print(f"[event:{item.get('id')}] {when} | {item['title']}{desc_part}")
+        elif kind == "family_event":
+            when = item["day"] if item["day"] == item["end_day"] else f"{item['day']} -> {item['end_day']}"
+            loc_part = f" @ {item['location']}" if item.get("location") else ""
+            desc = " ".join(str(item.get("description") or "").split())[:140]
+            desc_part = f" — {desc}" if desc else ""
+            print(f"[family-event] {when} | {item['title']}{loc_part}{desc_part}")
 
 
 async def _run_capture(config: Config, *, force_login: bool = False) -> Path:
@@ -594,6 +649,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         if weather.get("errors"):
             for src, err in sorted(weather["errors"].items()):
                 print(f"Warning ({src}): {err}", file=sys.stderr)
+        web_data = config.data_dir / "output" / "web" / "data.json"
+        if web_data.exists():
+            print(f"Updated web data: {web_data}")
+        return 0
+
+    if args.command == "calendar":
+        if not config.family_ical_url:
+            print("No GOOGLE_ICAL (or EDOOKIT_FAMILY_ICAL_URL) configured in environment.")
+            return 0
+        cal = asyncio.run(sync_family_calendar(config))
+        events = (cal or {}).get("events") or []
+        print(f"Synced {(cal or {}).get('name', 'Family calendar')}: {len(events)} events")
+        if (cal or {}).get("error"):
+            print(f"Warning: {cal['error']}", file=sys.stderr)
         web_data = config.data_dir / "output" / "web" / "data.json"
         if web_data.exists():
             print(f"Updated web data: {web_data}")

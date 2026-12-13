@@ -101,6 +101,12 @@
               {cityName ? `${cityName} počasí` : "Počasí"}
             </span>
           {/if}
+          {#if dashboard.data?.family_calendar}
+            <span class="source-pill">
+              <span class="source-dot is-family" aria-hidden="true"></span>
+              {dashboard.familyCalendarName}
+            </span>
+          {/if}
         </div>
       </div>
 
